@@ -14,8 +14,8 @@ dashboard belong to the client side (the isongwrt LuCI app).
 | Core | official release binary, installed as `/usr/local/bin/sing-box` | never renamed, never rebuilt; `-glibc` assets on Debian/Ubuntu, static otherwise |
 | Integrity | every download is checked before it is installed or executed | upstream checksums file, else the GitHub release asset digest, else the sha256 table pinned in the script; `--checksum` overrides all three; a mismatch aborts |
 | Protocol | `shadowsocks-2022`, `2022-blake3-aes-256-gcm` | 32-byte base64 key, generated once and reused; no TLS |
-| Multiplex | `{enabled, padding}` on the inbound | matches the clients' `h2mux + padding` |
-| Routing | `final: direct`, rejects BitTorrent, ad domains, private addresses and `geoip-cn` | keeps the server from being used as a relay into CN or into the host network |
+| Multiplex | disabled by default (`--with-multiplex` opt-in) | avoids high-RTT TCP/UDP throughput degradation measured in benchmarks |
+| Routing | `final: direct`, rejects BitTorrent, ad domains (`--ads-mode relaxed\|strict`), resolves domains before private/`geoip-cn` reject | keeps the server from being used as a relay into CN or into the host network |
 | DNS | `8.8.8.8` + `1.1.1.1`, or smartdns on `127.0.0.1:6053` | `--with-smartdns` |
 | Time | built-in NTP client, `pool.ntp.org`, 30m interval | on by default; `--no-ntp` disables it **and deletes `05_ntp.json`** |
 | Logs | `level: info` into journald | no log files to rotate |
@@ -73,7 +73,10 @@ bash singbox-deploy.sh install --dry-run   # print the plan, change nothing
 | `--ntp-server` / `--ntp-port` / `--ntp-interval` | `pool.ntp.org` / `123` / `30m` | NTP settings |
 | `--ntp-write-system` | off | also set the system clock (adds `CAP_SYS_TIME`) |
 | `--open-firewall` | off | allow the port in ufw when it is active |
+| `--with-multiplex` | off | enable inbound `multiplex` + `padding` (off by default) |
+| `--ads-mode relaxed\|strict` | `relaxed` | `relaxed` = `geolocation-!cn@ads` + `category-media-cn@ads`; `strict` = `category-ads-all` |
 | `--no-service` | off | skip systemd; start it yourself |
+| `--no-restart` | off | write binary/config and verify; leave the running service untouched |
 | `--dry-run` | off | print the plan, write nothing (the download still runs so the URL can be checked; the checksum lookup itself is skipped) |
 
 Environment variables: `ISONGWRT_SOURCE`, `ISONGWRT_GH_PROXY`, `ISONGWRT_CHECKSUM`,

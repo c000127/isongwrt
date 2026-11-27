@@ -295,7 +295,7 @@ return view.extend({
 		var channelOpt = o;
 
 		o = s.option(form.Value, 'pin_version', '指定版本',
-			'留空 = 渠道最新；也可填精确 tag，如 v1.15.0-alpha.5。');
+			'留空 = 渠道最新；也可填精确 tag，如 v1.15.0-alpha.14。');
 		var pinOpt = o;
 
 		o = s.option(form.Value, 'github_proxy', '加速前缀',

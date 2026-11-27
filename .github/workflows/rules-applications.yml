@@ -25,8 +25,8 @@ permissions:
   contents: read
 
 env:
-  SING_BOX_TAG: v1.15.0-alpha.12
-  SING_BOX_REVISION: 25b0d5ea3e466d246c708ac0f20d0448110e566c
+  SING_BOX_TAG: v1.15.0-alpha.14
+  SING_BOX_REVISION: 126ce6c21ddf10769fe793458d34ae3add575872
 
 jobs:
   build:

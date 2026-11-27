@@ -10,18 +10,19 @@ function btn(label, style, fn) {
 
 return view.extend({
 	load: function () {
-		return iso.call(['status']);
+		return Promise.all([ iso.call(['status']), iso.call(['doctor']) ]);
 	},
 
-	render: function (status) {
+	render: function (loaded) {
 		var m, s, o, self = this;
-		self.status = status || {};
+		self.status = (loaded && loaded[0]) || {};
+		self.doctor = (loaded && loaded[1]) || {};
 
 		function signature(st) {
 			st = st || {};
 			return [ st.running, st.pid, st.enabled, st.version, st.active, st.core_installed,
 				st.channel, st.arch, st.core_path, st.conf_dir, st.conf_files,
-				st.api, st.api_port_busy, st.dashboard, st.config_check ].join('|');
+				st.api, st.api_port_busy, st.api_port_conflict, st.dashboard, st.config_check ].join('|');
 		}
 		var lastSig = signature(self.status);
 		var dirty = false;
@@ -33,7 +34,7 @@ return view.extend({
 			if (dirty) {
 				if (staleHint) {
 					staleHint.textContent =
-						'Status changed — save or discard your edits to refresh the values on this page.';
+						'状态已更新 — 请先保存或重置当前表单修改后再刷新页面。';
 					staleHint.style.display = '';
 				}
 				return Promise.resolve();
@@ -44,8 +45,9 @@ return view.extend({
 		function act(args, label) {
 			return iso.busy(iso.call(args), label + '…').then(function (r) {
 				iso.notify(r, label + ' 完成');
-				return iso.call(['status']).then(function (st) {
-					self.status = st || {};
+				return Promise.all([ iso.call(['status']), iso.call(['doctor']) ]).then(function (res) {
+					self.status = res[0] || {};
+					self.doctor = res[1] || {};
 					lastSig = signature(self.status);
 					return refreshStatusView();
 				});
@@ -75,14 +77,26 @@ return view.extend({
 			return t;
 		}
 
+		function doctorText(doc) {
+			if (!doc || !doc.ok) return '—';
+			var items = [];
+			items.push('nft 表: ' + (doc.nft_singbox_table ? '已注入' : '未注入'));
+			items.push('flow_offloading=' + (doc.fw4_flow_offloading || '0'));
+			items.push('send_redirects=' + (doc.send_redirects || '?'));
+			if (doc.tcp_cc) items.push('CC=' + doc.tcp_cc + (doc.default_qdisc ? '/' + doc.default_qdisc : ''));
+			return items.join(' · ');
+		}
+
 		function warnText(st) {
 			if (st.api_port_conflict)
 				return E('span', { 'style': 'color:#c60' },
-					'Same port as an inbound in your config: the core exits right after start — change the API port on the 面板 page.');
+					'API 端口与用户配置中的入站端口冲突，内核启动后会立即退出，请到「面板」页修改端口。');
 			if (st.api_port_busy)
 				return E('span', { 'style': 'color:#c60' }, 'API 端口被占用：请到「面板」页改用其它端口，否则内核无法启动');
 			if (st.core_installed === false)
 				return E('span', { 'style': 'color:#c60' }, '未安装内核：请到「内核管理」安装（官方 Releases）');
+			if (self.doctor && self.doctor.ok && self.doctor.fw4_flow_offloading === '1')
+				return E('span', { 'style': 'color:#c60' }, '检测到 fw4 flow_offloading=1，可能与 sing-box TUN auto_redirect 冲突');
 			return '—';
 		}
 
@@ -117,6 +131,9 @@ return view.extend({
 
 		o = s.option(form.DummyValue, '_api', 'API / 面板');
 		o.cfgvalue = value(function (st) { return apiText(st); });
+
+		o = s.option(form.DummyValue, '_doctor', '系统自检');
+		o.cfgvalue = function () { return doctorText(self.doctor || {}); };
 
 		o = s.option(form.DummyValue, '_warn', '提示');
 		o.cfgvalue = value(function (st) { return warnText(st); });

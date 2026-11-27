@@ -104,7 +104,7 @@ def main():
     # CI commits only these validated outputs. No timestamps: unchanged inputs
     # remain byte-identical and produce no daily commit.
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    (args.out_dir/'applications-safe.json').write_text(payload, encoding='utf-8', newline='\n')
+    (args.out_dir/'applications-safe.json').write_bytes(payload.encode('utf-8'))
     (args.out_dir/'applications-safe.srs').write_bytes(binary)
     manifest = {'url': URL, 'upstream_sha256': hashlib.sha256(data).hexdigest(),
                 'source_sha256': hashlib.sha256(payload.encode()).hexdigest(),
@@ -112,7 +112,7 @@ def main():
                 'counts': {key: len(values) for key, values in members(result).items()},
                 'upstream_license': 'https://github.com/DustinWin/ruleset_geodata/blob/main/LICENSE',
                 'removed': removed, 'policy': 'Keep process names and exact/suffix domains; remove substring routing and macOS package names.'}
-    (args.out_dir/'manifest-applications.json').write_text(json.dumps(manifest, indent=2)+'\n', encoding='utf-8', newline='\n')
+    (args.out_dir/'manifest-applications.json').write_bytes((json.dumps(manifest, indent=2)+'\n').encode('utf-8'))
     if args.upstream_output:
         args.upstream_output.parent.mkdir(parents=True, exist_ok=True)
         args.upstream_output.write_bytes(data)

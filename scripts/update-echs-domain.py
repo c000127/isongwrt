@@ -31,9 +31,13 @@ for rule in old['rules']:
         previous[field].update(values)
 if not any(previous.values()):
     raise SystemExit('Empty baseline')
+allowed = {x.strip() for x in os.environ.get('ALLOWED_REMOVALS', '').split(',') if x.strip()}
 for f in fields:
-    if previous[f] - set(new[f]):
-        raise SystemExit(f'Published {f} entries removed; review required')
+    removed = sorted((previous[f] - set(new[f])) - allowed)
+    if removed:
+        sample = ', '.join(removed[:20])
+        suffix = f' (+{len(removed) - 20} more)' if len(removed) > 20 else ''
+        raise SystemExit(f'Published {f} entries removed ({len(removed)}): {sample}{suffix}; review required')
 doc = {'version': 3, 'rules': [{f: new[f]} for f in fields if new[f]]}
 with tempfile.TemporaryDirectory() as t:
     src, compiled, decoded = (Path(t) / x for x in ('source.json', 'compiled.srs', 'decoded.json'))

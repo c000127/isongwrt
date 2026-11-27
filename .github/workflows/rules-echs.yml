@@ -16,8 +16,8 @@ concurrency:
 permissions:
   contents: read
 env:
-  SING_BOX_TAG: v1.15.0-alpha.12
-  SING_BOX_TAG_COMMIT: 25b0d5ea3e466d246c708ac0f20d0448110e566c
+  SING_BOX_TAG: v1.15.0-alpha.14
+  SING_BOX_TAG_COMMIT: 126ce6c21ddf10769fe793458d34ae3add575872
 jobs:
   update-domain:
     if: github.ref == 'refs/heads/main'
@@ -33,9 +33,10 @@ jobs:
           set -euo pipefail
           got=$(curl -fLsS --retry 3 -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/SagerNet/sing-box/git/ref/tags/${SING_BOX_TAG}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')
           test "$got" = "$SING_BOX_TAG_COMMIT"
-          curl -fLsS --retry 3 -o "$RUNNER_TEMP/core.tar.gz" "https://github.com/SagerNet/sing-box/releases/download/${SING_BOX_TAG}/sing-box-1.15.0-alpha.12-linux-amd64.tar.gz"
+          archive="sing-box-${SING_BOX_TAG#v}-linux-amd64.tar.gz"
+          curl -fLsS --retry 3 -o "$RUNNER_TEMP/core.tar.gz" "https://github.com/SagerNet/sing-box/releases/download/${SING_BOX_TAG}/${archive}"
           tar -xzf "$RUNNER_TEMP/core.tar.gz" -C "$RUNNER_TEMP"
-          bin="$RUNNER_TEMP/sing-box-1.15.0-alpha.12-linux-amd64/sing-box"
+          bin="$RUNNER_TEMP/sing-box-${SING_BOX_TAG#v}-linux-amd64/sing-box"
           test "$("$bin" version | awk '/^Revision:/ {print $2}')" = "$SING_BOX_TAG_COMMIT"
           echo "SING_BOX_BIN=$bin" >> "$GITHUB_ENV"
       - name: Fetch and validate domain set

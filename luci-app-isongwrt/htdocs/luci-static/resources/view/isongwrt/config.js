@@ -127,10 +127,8 @@ return view.extend({
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, '配置管理'),
 			E('div', { 'class': 'cbi-map-descr' },
-				'The core loads every shard of this directory (sing-box -C). The panel only injects its own ' +
-				'shard (90-isongwrt-api.json) and never rewrites the shards you provide — but saving or ' +
-				'uploading on this page does replace the shard selected above. The previous content is kept ' +
-				'as a backup first and restored automatically if validation fails.'),
+				'内核按目录合并加载全部配置分片（sing-box -C）。面板仅托管自有 API 分片（90-isongwrt-api.json），' +
+				'绝不自动改写用户分片；在本页保存或上传只会替换上方选中的分片，覆盖前自动备份，校验失败自动回退。'),
 
 			E('div', { 'class': 'cbi-section' }, [
 				row('分片文件', self.select),
@@ -142,7 +140,7 @@ return view.extend({
 						'style': 'display:inline-block;vertical-align:middle',
 						'change': function (ev) { return self.upload(ev); }
 					})
-				]), 'Uploading a file replaces the shard selected above (confirmed before overwriting).')
+				]), '上传文件将替换上方选中的分片（覆盖前弹窗确认）。')
 			]),
 
 			E('div', { 'class': 'cbi-section' }, [ self.editor ]),
@@ -194,6 +192,8 @@ return view.extend({
 		/* The upload replaces the shard currently selected in the drop-down */
 		var target = shardName(self);
 
+		var confDir = (self.list && self.list.conf_dir) || '/etc/isongwrt/conf';
+
 		return new Promise(function (resolve, reject) {
 			var reader = new FileReader();
 			reader.onload = function () { self.content = String(reader.result); resolve(); };
@@ -202,7 +202,7 @@ return view.extend({
 		}).then(function () {
 			return new Promise(function (resolve) {
 				ui.showModal('上传配置', [
-					E('p', {}, '文件「' + file.name + '」的内容将写入 /etc/isongwrt/conf/' + target + '.json。'),
+					E('p', {}, '文件「' + file.name + '」的内容将写入 ' + confDir + '/' + target + '.json。'),
 					E('p', {}, '现有内容会先备份，新内容校验通过后才生效；校验失败自动回退。'),
 					E('div', { 'class': 'right' }, [
 						E('button', { 'class': 'btn', 'click': function () { ui.hideModal(); resolve(false); } }, '取消'),

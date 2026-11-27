@@ -1,13 +1,13 @@
 {
  "counts": {
-  "domain": 107,
+  "domain": 108,
   "domain_regex": 0,
-  "domain_suffix": 32930
+  "domain_suffix": 33018
  },
  "files": {
-  "echsdirect.json": "5fbf9a5ec851fd09334f2075f8756da26f2f90db144deffd87125a4d9ec046e7",
-  "echsdirect.srs": "28737c33f8d74e085b1c7a1b5072ce70702378d188e3ac2fa57c90aff49a778c"
+  "echsdirect.json": "10124e178843337e6c4109a8b56f099a0851295c7bfdff8d783672136eaf50ab",
+  "echsdirect.srs": "04c5092d95dca3008f0b2d4110155d5838af546f6382749988c745db24074542"
  },
- "source_sha256": "e4e33b083c89571f9901841a7d1e3b222659cf38e1e6eaa19b37c7ae15991040",
+ "source_sha256": "84866f7fda8391ed319841c1bbc467cc410e62160d6741a362f0b29275ab6f42",
  "source_url": "https://raw.githubusercontent.com/echs-top/proxy/main/list/domain/direct.list"
 }

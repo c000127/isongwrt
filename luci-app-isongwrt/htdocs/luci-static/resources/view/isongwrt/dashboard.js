@@ -53,7 +53,7 @@ return view.extend({
 		o.rmempty = false;
 
 		o = s.option(form.Value, 'api_port', '监听端口',
-			'Default 9090 — change it (e.g. 9095) if another service on this device already listens there.');
+			'默认 9090；若与本机其它服务冲突，可改为其它端口（如 9095）。');
 		o.datatype = 'port';
 		o.default = '9090';
 		o.rmempty = false;

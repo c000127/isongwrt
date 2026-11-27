@@ -55,7 +55,9 @@ jobs:
           # Bash-only script (arrays): dash is expected to fail here, bash must not.
           echo "-> server/singbox-deploy.sh"
           bash -n server/singbox-deploy.sh
-          echo "all scripts parsed OK"
+          echo "-> scripts/test-ctl-prefetch.py"
+          python3 scripts/test-ctl-prefetch.py
+          echo "all scripts parsed and unit-tested OK"
 
   # CI only builds the LuCI app package (luci-app-isongwrt).
   # The sing-box core is not compiled here: the panel downloads a matching core from

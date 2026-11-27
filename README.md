@@ -126,13 +126,13 @@ rule sets wherever your own config expects them.
 ## Backend CLI
 
 ```sh
-ctl status | channels | releases alpha 10
-ctl install alpha | install rc v1.15.0-rc.1 | install-bg alpha | install-status
-ctl installed | activate <ver> | rollback | remove <ver>
+ctl status | doctor | channels | releases alpha 10
+ctl install alpha [--no-restart] [--force] | install rc v1.15.0-alpha.14 | install-bg alpha | install-status
+ctl installed | activate <ver> [--no-restart] | rollback | remove <ver>
 ctl config-list | config-get 10-user | config-save 10-user < f.json
 ctl config-backup | config-restore <file>
 ctl api-sync | api-secret-new | check | log 200
-ctl service start|stop|restart|enable|disable
+ctl service start|stop|restart|verify|enable|disable
 ```
 
 ## UCI

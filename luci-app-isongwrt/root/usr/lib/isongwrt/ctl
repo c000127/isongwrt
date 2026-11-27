@@ -21,7 +21,20 @@ STATE_CACHE="$STATE_DIR/cache"          # 持久缓存（版本列表，重启�
 ATOM_CACHE="$STATE_CACHE/releases.atom"
 GH_REPO=SagerNet/sing-box
 GH_API="https://api.github.com/repos/$GH_REPO/releases"
-UA="isongwrt/0.1.0"
+UA="isongwrt/0.3.0"
+
+port_listening() { # <port>: return 0 if TCP port is listening (prefer ss, fall back to netstat)
+	_pl_port="$1"
+	if command -v ss >/dev/null 2>&1; then
+		ss -tln 2>/dev/null | grep -qE "[:.]${_pl_port}[[:space:]]"
+		return $?
+	fi
+	if command -v netstat >/dev/null 2>&1; then
+		netstat -tln 2>/dev/null | grep -q ":${_pl_port} "
+		return $?
+	fi
+	return 1
+}
 
 cfg()  { uci -q get "isongwrt.main.$1" 2>/dev/null; }
 cfgd() { _v=$(cfg "$1"); [ -n "${_v:-}" ] && printf '%s' "$_v" || printf '%s' "$2"; }
@@ -335,8 +348,18 @@ release_asset_sha256() { # <tag> <asset-name>
 	printf '%s' "$_d"
 }
 
-do_install() { # <channel> [pinned_tag]
-	_ch="$1"; _pin="${2:-}"
+do_install() { # <channel> [pinned_tag] [--no-restart] [--force]
+	_ch="$1"; _pin=""; _no_restart=0; _force_check=0
+	shift
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--no-restart) _no_restart=1 ;;
+			--force)      _force_check=1 ;;
+			'')           ;;
+			*)            [ -z "$_pin" ] && _pin="$1" || die "install: unexpected argument $1" ;;
+		esac
+		shift
+	done
 	if [ -n "$_pin" ]; then
 		valid_tag "$_pin" || die "Invalid version tag: $_pin"
 		_tag="$_pin"
@@ -382,44 +405,78 @@ do_install() { # <channel> [pinned_tag]
 	_vout=$("$_bin" version 2>&1) || die "二进制无法运行（架构不匹配？）"
 	_vget=$(printf '%s\n' "$_vout" | sed -n 's/.*[Vv]ersion[^0-9]*\([0-9][0-9A-Za-z.+-]*\).*/\1/p' | head -1)
 	[ "$_vget" = "$_ver" ] || die "Downloaded core version mismatch: expected $_ver, got ${_vget:-unknown}"
-	# stop service -> record the new version -> atomic replace; any failure restores the old kernel and service
+	# Pre-activation config check with the new binary (fail-closed unless --force)
+	if [ "$_force_check" = 0 ] && [ -d "$CONF_DIR" ] && ls "$CONF_DIR"/*.json >/dev/null 2>&1; then
+		if ! _chk_err=$("$_bin" check -D "$WORK_DIR" -C "$CONF_DIR" 2>&1); then
+			rm -f "$_dl"
+			die "新内核校验当前配置失败，已中止安装（加 --force 可跳过）：$(printf '%s' "$_chk_err" | tail -2 | tr '\n' ' ')"
+		fi
+	fi
+	# stop service (unless --no-restart) -> record the new version -> atomic replace; any failure restores service
 	_was_running=0
-	pgrep -f "$CORE_PATH run" >/dev/null 2>&1 && _was_running=1
-	[ "$_was_running" = 1 ] && /etc/init.d/isongwrt stop >/dev/null 2>&1
-	_restart() { [ "$_was_running" = 1 ] && /etc/init.d/isongwrt start >/dev/null 2>&1; return 0; }
+	core_running && _was_running=1
+	if [ "$_no_restart" = 0 ] && [ "$_was_running" = 1 ]; then
+		/etc/init.d/isongwrt stop >/dev/null 2>&1
+		wait_core_gone 6 || true
+		kill_stray_cores >/dev/null 2>&1 || true
+	fi
+	_restart() { [ "$_no_restart" = 0 ] && [ "$_was_running" = 1 ] && ISONGWRT_MANUAL_START=1 /etc/init.d/isongwrt start >/dev/null 2>&1; return 0; }
 	_fail() { _restart; die "$1"; }
 	_old=$(cat "$ACTIVE_FILE" 2>/dev/null || echo "")
 	cp "$_bin" "$INSTALL_DIR/sing-box-${_ver}" 2>/dev/null || _fail "Failed to store the version binary: $INSTALL_DIR/sing-box-${_ver}"
 	chmod 0755 "$INSTALL_DIR/sing-box-${_ver}" 2>/dev/null
 	install_binary "$_bin" || _fail "Failed to replace the current core; the old kernel was kept and the service restored"
 	printf '%s' "$_ver" > "$ACTIVE_FILE"
-	[ -n "$_old" ] && printf '%s' "$_old" > "$STATE_DIR/previous"
+	[ -n "$_old" ] && [ "$_old" != "$_ver" ] && printf '%s' "$_old" > "$STATE_DIR/previous"
 	# .meta records both the upstream digest and the locally computed one (identical after a successful check)
 	printf '{"version":"%s","sha256":"%s","upstream_sha256":"%s","local_sha256":"%s","verified":true,"installed_at":"%s"}\n' \
 		"$_ver" "$_up" "$_up" "$_sha" "$(date -Is)" > "$INSTALL_DIR/sing-box-${_ver}.meta"
 	printf '[4/4] 安装完成并激活 %s\n' "$_ver" >&2
 	rm -f "$_dl"
 	_restart
-	ok ",\"version\":\"$_ver\",\"arch\":\"$_arch\",\"sha256\":\"$_up\",\"restarted\":$([ "$_was_running" = 1 ] && echo true || echo false)"
+	_restarted=false
+	[ "$_no_restart" = 0 ] && [ "$_was_running" = 1 ] && _restarted=true
+	ok ",\"version\":\"$_ver\",\"arch\":\"$_arch\",\"sha256\":\"$_up\",\"restarted\":$_restarted"
 }
 
-do_activate() { # <version>
-	_v="$1"
+do_activate() { # <version> [--no-restart] [--force]
+	_v="$1"; _no_restart=0; _force_check=0
+	shift
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--no-restart) _no_restart=1 ;;
+			--force)      _force_check=1 ;;
+			'')           ;;
+			*)            die "activate: unknown option $1" ;;
+		esac
+		shift
+	done
 	require_version "$_v"
 	[ -x "$INSTALL_DIR/sing-box-${_v}" ] || die "版本未安装：$_v"
 	_cur=$(cat "$ACTIVE_FILE" 2>/dev/null || echo "")
 	[ "$_cur" = "$_v" ] && { ok ",\"version\":\"$_v\",\"unchanged\":true"; exit 0; }
+	if [ "$_force_check" = 0 ] && [ -d "$CONF_DIR" ] && ls "$CONF_DIR"/*.json >/dev/null 2>&1; then
+		if ! _chk_err=$("$INSTALL_DIR/sing-box-${_v}" check -D "$WORK_DIR" -C "$CONF_DIR" 2>&1); then
+			die "目标内核 $_v 校验当前配置失败，已中止切换：$(printf '%s' "$_chk_err" | tail -2 | tr '\n' ' ')"
+		fi
+	fi
 	_was_running=0
-	pgrep -f "$CORE_PATH run" >/dev/null 2>&1 && _was_running=1
-	[ "$_was_running" = 1 ] && /etc/init.d/isongwrt stop >/dev/null 2>&1
+	core_running && _was_running=1
+	if [ "$_no_restart" = 0 ] && [ "$_was_running" = 1 ]; then
+		/etc/init.d/isongwrt stop >/dev/null 2>&1
+		wait_core_gone 6 || true
+		kill_stray_cores >/dev/null 2>&1 || true
+	fi
 	install_binary "$INSTALL_DIR/sing-box-${_v}" || {
-		[ "$_was_running" = 1 ] && /etc/init.d/isongwrt start >/dev/null 2>&1
+		[ "$_no_restart" = 0 ] && [ "$_was_running" = 1 ] && ISONGWRT_MANUAL_START=1 /etc/init.d/isongwrt start >/dev/null 2>&1
 		die "Failed to switch the core; the previous kernel is untouched"
 	}
 	[ -n "$_cur" ] && printf '%s' "$_cur" > "$STATE_DIR/previous"
 	printf '%s' "$_v" > "$ACTIVE_FILE"
-	[ "$_was_running" = 1 ] && /etc/init.d/isongwrt start >/dev/null 2>&1
-	ok ",\"version\":\"$_v\""
+	[ "$_no_restart" = 0 ] && [ "$_was_running" = 1 ] && ISONGWRT_MANUAL_START=1 /etc/init.d/isongwrt start >/dev/null 2>&1
+	_restarted=false
+	[ "$_no_restart" = 0 ] && [ "$_was_running" = 1 ] && _restarted=true
+	ok ",\"version\":\"$_v\",\"restarted\":$_restarted"
 }
 
 # Kernel-only rollback: swap $CORE_PATH back to the previous binary and exchange active/previous.
@@ -542,6 +599,9 @@ do_conf_fix_remote() {
 
 	_n_remote=$(grep -cE '"type"[[:space:]]*:[[:space:]]*"remote"' "$_f" 2>/dev/null || :)
 	[ "${_n_remote:-0}" -gt 0 ] || die "该配置没有 remote 类型的 rule_set，无需修复"
+	if grep -qE '"default_http_client"[[:space:]]*:[[:space:]]*"[^"]+"' "$_f" 2>/dev/null; then
+		die "Config already sets route.default_http_client; no per-rule_set patch needed"
+	fi
 	_n_have=$(grep -cE '"(http_client|download_detour)"[[:space:]]*:' "$_f" 2>/dev/null || :)
 	[ "${_n_have:-0}" -ge "$_n_remote" ] && die "All remote rule_sets already specify a download client ($_n_have/$_n_remote); nothing to fix"
 
@@ -876,8 +936,8 @@ do_api_sync() {
 
 	_write_source panel
 	_busy=""
-	if netstat -tln 2>/dev/null | grep -q ":$API_PORT "; then
-		pgrep -f "$CORE_PATH run" >/dev/null 2>&1 || _busy="（注意：端口 $API_PORT 已被其它程序占用，服务可能启动失败）"
+	if port_listening "$API_PORT"; then
+		core_running || _busy="（注意：端口 $API_PORT 已被其它程序占用，服务可能启动失败）"
 	fi
 	ok ",\"api_file\":\"$(json_esc "$_f")\",\"api_source\":\"panel\",\"warning\":\"$_busy\""
 }
@@ -892,13 +952,18 @@ _write_source() {
 	return 0
 }
 
-# ---------- 状态 / 日志 / 服务 ----------
+# ---------- 状态 / 自检 / 日志 / 服务 ----------
 do_status() {
 	# Also drop legacy Clash options (UCI is only written when such an option exists)
 	purge_legacy_clash_keys
 	_running=false; _pid=""
-	_p=$(pgrep -f "$CORE_PATH run" 2>/dev/null | head -1)
-	[ -n "$_p" ] && { _running=true; _pid="$_p"; }
+	_p=$(procd_mainpid 2>/dev/null || :)
+	if [ -n "$_p" ] && [ -d "/proc/$_p" ]; then
+		_running=true; _pid="$_p"
+	else
+		_p=$(pgrep -f "$CORE_PATH run" 2>/dev/null | head -1)
+		[ -n "$_p" ] && { _running=true; _pid="$_p"; }
+	fi
 	_ver=""
 	[ -x "$CORE_PATH" ] && _ver=$("$CORE_PATH" version 2>/dev/null | head -1 | awk '{print $3}')
 	_enabled=false
@@ -912,7 +977,7 @@ do_status() {
 	fi
 	_nfiles=$(ls "$CONF_DIR"/*.json 2>/dev/null | wc -l | tr -d ' ')
 	_port_busy=false
-	if netstat -tln 2>/dev/null | grep -q ":$API_PORT "; then
+	if port_listening "$API_PORT"; then
 		# 若占用者不是本服务（未运行时），视为冲突
 		[ "$_running" = false ] && _port_busy=true
 	fi
@@ -960,8 +1025,38 @@ do_installed() {
 	printf ']}\n'
 }
 
+do_doctor() {
+	# Read-only, bounded (<1s) host & runtime diagnostics for LuCI and CLI
+	_doc_nft=false
+	if command -v nft >/dev/null 2>&1 && nft list tables 2>/dev/null | grep -q 'sing-box'; then
+		_doc_nft=true
+	fi
+	_doc_fo=$(uci -q get firewall.@defaults[0].flow_offloading 2>/dev/null || echo "0")
+	_doc_sr=$(cat /proc/sys/net/ipv4/conf/all/send_redirects 2>/dev/null || echo "")
+	_doc_ar=$(cat /proc/sys/net/ipv4/conf/all/accept_redirects 2>/dev/null || echo "")
+	_doc_mtu=$(cat /proc/sys/net/ipv4/tcp_mtu_probing 2>/dev/null || echo "")
+	_doc_qdisc=$(cat /proc/sys/net/core/default_qdisc 2>/dev/null || echo "")
+	_doc_cc=$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null || echo "")
+	_doc_tun=false; [ -c /dev/net/tun ] && _doc_tun=true
+	_doc_nfq=false
+	if [ -f /proc/net/netfilter/nfnetlink_queue ] || lsmod 2>/dev/null | grep -q 'nft_queue'; then
+		_doc_nfq=true
+	fi
+	_doc_mem=$(awk '/^MemAvailable:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)
+	case "${_doc_mem:-}" in ''|*[!0-9]*) _doc_mem=0 ;; esac
+	_doc_disk=$(df -k "$STATE_DIR" 2>/dev/null | awk 'NR==2 {print $4}')
+	case "${_doc_disk:-}" in ''|*[!0-9]*) _doc_disk=0 ;; esac
+	printf '{"ok":true,"nft_singbox_table":%s,"fw4_flow_offloading":"%s","send_redirects":"%s","accept_redirects":"%s","tcp_mtu_probing":"%s","default_qdisc":"%s","tcp_cc":"%s","tun_dev":%s,"nfqueue_ready":%s,"mem_avail_kb":%s,"disk_free_kb":%s}\n' \
+		"$_doc_nft" "$(json_esc "$_doc_fo")" "$(json_esc "$_doc_sr")" "$(json_esc "$_doc_ar")" \
+		"$(json_esc "$_doc_mtu")" "$(json_esc "$_doc_qdisc")" "$(json_esc "$_doc_cc")" \
+		"$_doc_tun" "$_doc_nfq" "$_doc_mem" "$_doc_disk"
+}
+
 do_log() {
 	_n=${1:-200}
+	case "$_n" in ''|*[!0-9]*) _n=200 ;; esac
+	[ "$_n" -lt 1 ] 2>/dev/null && _n=1
+	[ "$_n" -gt 2000 ] 2>/dev/null && _n=2000
 	_esc=$(printf '\033')
 	printf '{"ok":true,"log":"'
 	# Strip ANSI colors and control characters (incl. CR): raw control chars break the JSON and blank the page
@@ -1236,7 +1331,11 @@ crashloop_count() { # 当前 logread 缓冲区里 isongwrt/sing-box 的 crash lo
 	printf '%s' "$_clc_n"
 }
 
-core_running() { pgrep -f "$CORE_PATH run" >/dev/null 2>&1; }
+core_running() {
+	_cr_mp=$(procd_mainpid 2>/dev/null || :)
+	if [ -n "$_cr_mp" ] && [ -d "/proc/$_cr_mp" ]; then return 0; fi
+	pgrep -f "$CORE_PATH run" >/dev/null 2>&1
+}
 
 # ★ 变量命名纪律：POSIX sh 的函数没有局部变量（`local` 不是 POSIX，虽然 ash/dash 支持），
 #   函数内部变量一律带**函数前缀**，绝不复用调用方的变量名 —— 实测踩过：
@@ -1311,22 +1410,33 @@ verify_service_alive() { # <秒> <crash 基线>：逐秒采样到 +<秒>；0=存
 
 case "${1:-status}" in
 	status)      do_status ;;
+	doctor)      do_doctor ;;
 	channels)    do_channels "${2:-}" ;;
 	releases)    { printf '{"ok":true,"channel":"%s","releases":[' "${2:-stable}"; _f=1
 	              for _r in $(channel_list "${2:-stable}" "${3:-12}"); do
 	                [ "$_f" = 1 ] || printf ','; _f=0; printf '"%s"' "$_r"
 	              done; printf ']}\n'; } ;;
 	installed)   do_installed ;;
-	install)     _ch="${2:-stable}"; _pin="${3:-}"
-	             case "$_pin" in [0-9]*) _pin="v$_pin" ;; esac
-	             [ -z "$_pin" ] || valid_tag "$_pin" || die "Invalid version tag: $_pin (expected e.g. v1.15.0-alpha.6)"
-	             do_install "$_ch" "$_pin" ;;
+	install)     shift; _ch="${1:-stable}"; [ $# -gt 0 ] && shift
+	             _iargs=""; _pin=""
+	             while [ $# -gt 0 ]; do
+	                 case "$1" in
+	                     --no-restart|--force) _iargs="$_iargs $1" ;;
+	                     [0-9]*) _pin="v$1" ;;
+	                     v*)     _pin="$1" ;;
+	                     *)      die "install: unknown argument $1" ;;
+	                 esac
+	                 shift
+	             done
+	             [ -z "$_pin" ] || valid_tag "$_pin" || die "Invalid version tag: $_pin (expected e.g. v1.15.0-alpha.14)"
+	             # shellcheck disable=SC2086
+	             do_install "$_ch" "$_pin" $_iargs ;;
 	install-bg)     _ch="${2:-stable}"; _pin="${3:-}"
 	             case "$_pin" in [0-9]*) _pin="v$_pin" ;; esac
-	             [ -z "$_pin" ] || valid_tag "$_pin" || die "Invalid version tag: $_pin (expected e.g. v1.15.0-alpha.6)"
+	             [ -z "$_pin" ] || valid_tag "$_pin" || die "Invalid version tag: $_pin (expected e.g. v1.15.0-alpha.14)"
 	             do_install_bg "$_ch" "$_pin" ;;
 	install-status) do_install_status ;;
-	activate)    _v="${2:-}"; require_version "$_v"; do_activate "$_v" ;;
+	activate)    shift; _v="${1:-}"; [ $# -gt 0 ] && shift; require_version "$_v"; do_activate "$_v" "$@" ;;
 	rollback)    do_rollback ;;
 	remove)      _v="${2:-}"; require_version "$_v"; do_remove "$_v" "${3:-}" ;;
 	config-list)    do_config_list ;;

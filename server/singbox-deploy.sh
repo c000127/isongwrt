@@ -37,6 +37,8 @@ set -euo pipefail
 ROLE="landing"
 LISTEN_PORT="${ISONGWRT_SS2022_PORT:-15835}"
 METHOD="2022-blake3-aes-256-gcm"
+WITH_MULTIPLEX=0          # disabled by default (benchmarked: no-mux avoids high-RTT TCP/UDP degradation)
+ADS_MODE="${ISONGWRT_ADS_MODE:-relaxed}"   # relaxed | strict
 WITH_SMARTDNS=0
 SMARTDNS_PORT="${ISONGWRT_SMARTDNS_PORT:-6053}"
 SMARTDNS_UPSTREAMS="${ISONGWRT_SMARTDNS_UPSTREAMS:-1.1.1.1 8.8.8.8 9.9.9.9}"
@@ -45,6 +47,7 @@ PIN_VERSION=""
 OPEN_FIREWALL=0
 DRY_RUN=0
 NO_SERVICE=0
+NO_RESTART=0
 WITH_NTP=1                # built-in NTP client on by default (--no-ntp disables it)
 NTP_SERVER="${ISONGWRT_NTP_SERVER:-pool.ntp.org}"
 NTP_PORT="${ISONGWRT_NTP_PORT:-123}"
@@ -124,7 +127,10 @@ Options:
                                NTP settings (default: pool.ntp.org / 123 / 30m)
   --ntp-write-system           also set the system clock (adds CAP_SYS_TIME)
   --open-firewall              allow the port in ufw when ufw is active
+  --with-multiplex             enable inbound multiplex + padding (off by default)
+  --ads-mode relaxed|strict    server ad-reject sets (default: relaxed)
   --no-service                 write config only; do not touch systemd
+  --no-restart                 write binary/config and verify; skip service restart
   --dry-run                    print the plan, change nothing
   -h, --help                   this help
 USAGE
@@ -148,8 +154,12 @@ parse_args() {
       --checksum) PIN_CHECKSUM="$2"; shift 2 ;;
       --allow-unverified) ALLOW_UNVERIFIED=1; shift ;;
       --open-firewall) OPEN_FIREWALL=1; shift ;;
+      --with-multiplex) WITH_MULTIPLEX=1; shift ;;
+      --no-multiplex) WITH_MULTIPLEX=0; shift ;;
+      --ads-mode) ADS_MODE="$2"; shift 2 ;;
       --dry-run) DRY_RUN=1; shift ;;
       --no-service) NO_SERVICE=1; shift ;;
+      --no-restart) NO_RESTART=1; shift ;;
       --with-ntp) WITH_NTP=1; shift ;;          # already the default, accepted explicitly
       --no-ntp) WITH_NTP=0; shift ;;
       --ntp-server) NTP_SERVER="$2"; shift 2 ;;
@@ -161,6 +171,7 @@ parse_args() {
     esac
   done
   case "$SOURCE" in auto|direct|mirror) ;; *) die "--source accepts only auto|direct|mirror" ;; esac
+  case "$ADS_MODE" in relaxed|strict) ;; *) die "--ads-mode accepts only relaxed|strict" ;; esac
   if [[ -n "$PIN_CHECKSUM" ]]; then
     PIN_CHECKSUM="${PIN_CHECKSUM,,}"
     [[ "$PIN_CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || die "--checksum needs a 64-character hex sha256"
@@ -265,14 +276,26 @@ sums_entry() { # <sums file> <basename> -> digest (paths or bare names both work
 # here as they are validated (digests come from the release metadata / the API).
 pinned_sha256() { # <asset> -> digest
   case "$1" in
-    sing-box-1.15.0-alpha.6-linux-amd64-glibc.tar.gz) echo 3b795e275143de3b0eb04fcf67ce7316a462f2c5a3c5b08d44052c136d265cee ;;
-    sing-box-1.15.0-alpha.6-linux-amd64.tar.gz)       echo e19c5e3961ae707d762dc3e6236186c33f0aaf91130567078e1b2af148cda0ae ;;
-    sing-box-1.15.0-alpha.6-linux-arm64-glibc.tar.gz) echo 4041e8ce15e00555ae9ac4655f3cb2237ba4433050fefb5f4eea1709fe4b06c9 ;;
-    sing-box-1.15.0-alpha.6-linux-arm64.tar.gz)       echo ee75787073fe51b9b3c6987ded36198eb1b77a771447b0c287dde622039245b4 ;;
-    sing-box-1.15.0-alpha.5-linux-amd64-glibc.tar.gz) echo 8c580d58e795593481928fb5fe90b00b037b63d9fab1e794a02c1fe07d05a29c ;;
-    sing-box-1.15.0-alpha.5-linux-amd64.tar.gz)       echo 7ce0d1dd3305c60d573a2fe89fc5c5453871e240afe5602afe0ce88edfbf316d ;;
-    sing-box-1.15.0-alpha.5-linux-arm64-glibc.tar.gz) echo 214bfb25eca65dc2d9290aad3d60f6ad64a8c925133a37be214235b90a30c596 ;;
-    sing-box-1.15.0-alpha.5-linux-arm64.tar.gz)       echo 6f19ce29bbd201074b17739ac5fd0006092f2b83bc98b96e6a1013fd6344fea2 ;;
+    sing-box-1.15.0-alpha.14-linux-amd64-glibc.tar.gz) echo 0944f6f2f1ce57e963131825313608d6f4f6333d5e1295c76e7fa1a9e1f3d10b ;;
+    sing-box-1.15.0-alpha.14-linux-amd64-musl.tar.gz)  echo bc72864bf4563a937f99877a459f892fc40ee44b766864a62e8f44f66eaa4246 ;;
+    sing-box-1.15.0-alpha.14-linux-amd64.tar.gz)       echo db1e1982244a71af478d59c3194de4447c630c54f6a1308df3f5ba7b5b04b6c8 ;;
+    sing-box-1.15.0-alpha.14-linux-arm64-glibc.tar.gz) echo 49d5946465dfa634d4a72a4c123d60d4a94acdbed9005db4e3b6baa96936d63d ;;
+    sing-box-1.15.0-alpha.14-linux-arm64-musl.tar.gz)  echo 4cee499d1060f6ed594d8084d8f4ce5fdf1d994df59e3f7ff916a2e0262d99f7 ;;
+    sing-box-1.15.0-alpha.14-linux-arm64.tar.gz)       echo 517c99b7100852854998f42fc5ec54c5b6f967368572c5d6e24136234c0d7dd0 ;;
+    sing-box-1.14.5-linux-amd64-glibc.tar.gz)          echo 31f0aeac2384ce44cd2e18aadaf2bb7434eb856cce622b4a276e8b9b5beda5cd ;;
+    sing-box-1.14.5-linux-amd64-musl.tar.gz)           echo 936cc80d53a2129ff0cdfba8226030ceae9e0499e6dfc3b79bcab741e9021982 ;;
+    sing-box-1.14.5-linux-amd64.tar.gz)                echo ca57e405be6b7dc79a0efa91823a0cc4d81138cbe4a9aacbfd749c65e6fca3b2 ;;
+    sing-box-1.14.5-linux-arm64-glibc.tar.gz)          echo 342d3be3804097d2b478a9a1f356a725ad5393e616980f06db04ddbb86d0dc0d ;;
+    sing-box-1.14.5-linux-arm64-musl.tar.gz)           echo ecf99d2f0d3a5506f5ac54c818794a4932d3eeedef8c80578ad9e15b261e7342 ;;
+    sing-box-1.14.5-linux-arm64.tar.gz)                echo 1bd0560b1afd4695fb29a28f86131f8426f6cd3ac5f6e844cafae0ab6f493023 ;;
+    sing-box-1.15.0-alpha.6-linux-amd64-glibc.tar.gz)  echo 3b795e275143de3b0eb04fcf67ce7316a462f2c5a3c5b08d44052c136d265cee ;;
+    sing-box-1.15.0-alpha.6-linux-amd64.tar.gz)        echo e19c5e3961ae707d762dc3e6236186c33f0aaf91130567078e1b2af148cda0ae ;;
+    sing-box-1.15.0-alpha.6-linux-arm64-glibc.tar.gz)  echo 4041e8ce15e00555ae9ac4655f3cb2237ba4433050fefb5f4eea1709fe4b06c9 ;;
+    sing-box-1.15.0-alpha.6-linux-arm64.tar.gz)        echo ee75787073fe51b9b3c6987ded36198eb1b77a771447b0c287dde622039245b4 ;;
+    sing-box-1.15.0-alpha.5-linux-amd64-glibc.tar.gz)  echo 8c580d58e795593481928fb5fe90b00b037b63d9fab1e794a02c1fe07d05a29c ;;
+    sing-box-1.15.0-alpha.5-linux-amd64.tar.gz)        echo 7ce0d1dd3305c60d573a2fe89fc5c5453871e240afe5602afe0ce88edfbf316d ;;
+    sing-box-1.15.0-alpha.5-linux-arm64-glibc.tar.gz)  echo 214bfb25eca65dc2d9290aad3d60f6ad64a8c925133a37be214235b90a30c596 ;;
+    sing-box-1.15.0-alpha.5-linux-arm64.tar.gz)        echo 6f19ce29bbd201074b17739ac5fd0006092f2b83bc98b96e6a1013fd6344fea2 ;;
     *) return 1 ;;
   esac
 }
@@ -488,6 +511,12 @@ gen_configs() {
 }
 EOF
 
+  local mux_line=""
+  if [[ $WITH_MULTIPLEX -eq 1 ]]; then
+    mux_line=',
+      "multiplex": { "enabled": true, "padding": true }'
+  fi
+
   _write "${cdir}/01_inbounds.json" <<EOF
 {
   "inbounds": [
@@ -497,8 +526,7 @@ EOF
       "listen": "::",
       "listen_port": ${LISTEN_PORT},
       "method": "${METHOD}",
-      "password": "${password}",
-      "multiplex": { "enabled": true, "padding": true }
+      "password": "${password}"${mux_line}
     }
   ]
 }
@@ -513,7 +541,44 @@ EOF
 EOF
 
   local dns_tag="google"; [[ $WITH_SMARTDNS -eq 1 ]] && dns_tag="smartdns"
-  _write "${cdir}/03_route.json" <<EOF
+  if [[ "$ADS_MODE" == "relaxed" ]]; then
+    _write "${cdir}/03_route.json" <<EOF
+{
+  "http_clients": [ { "tag": "default" } ],
+  "route": {
+    "final": "direct",
+    "default_http_client": "default",
+    "default_domain_resolver": { "server": "${dns_tag}", "strategy": "prefer_ipv4" },
+    "rules": [
+      { "action": "sniff" },
+      { "protocol": "bittorrent", "action": "reject" },
+      { "rule_set": ["ads-global", "ads-cn-media"], "action": "reject" },
+      { "action": "resolve", "strategy": "prefer_ipv4" },
+      { "ip_is_private": true, "action": "reject" },
+      { "rule_set": "geoip-cn", "action": "reject" }
+    ],
+    "rule_set": [
+      {
+        "tag": "ads-global",
+        "type": "remote", "format": "binary", "update_interval": "1d",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-geolocation-!cn@ads.srs"
+      },
+      {
+        "tag": "ads-cn-media",
+        "type": "remote", "format": "binary", "update_interval": "1d",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-media-cn@ads.srs"
+      },
+      {
+        "tag": "geoip-cn",
+        "type": "remote", "format": "binary", "update_interval": "1d",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs"
+      }
+    ]
+  }
+}
+EOF
+  else
+    _write "${cdir}/03_route.json" <<EOF
 {
   "http_clients": [ { "tag": "default" } ],
   "route": {
@@ -524,8 +589,8 @@ EOF
       { "action": "sniff" },
       { "protocol": "bittorrent", "action": "reject" },
       { "rule_set": "geosite-category-ads-all", "action": "reject" },
-      { "ip_is_private": true, "action": "reject" },
       { "action": "resolve", "strategy": "prefer_ipv4" },
+      { "ip_is_private": true, "action": "reject" },
       { "rule_set": "geoip-cn", "action": "reject" }
     ],
     "rule_set": [
@@ -543,6 +608,7 @@ EOF
   }
 }
 EOF
+  fi
 
   if [[ $WITH_SMARTDNS -eq 1 ]]; then
     _write "${cdir}/04_dns.json" <<EOF
@@ -963,6 +1029,10 @@ do_install() {
   fix_state_owner
   if [[ $NO_SERVICE -eq 1 ]]; then
     warn "--no-service given: systemd is skipped (start it yourself: ${BIN} run -D ${WORK_DIR} -C ${CONF_DIR}/${CONF_SUBDIR})"
+  elif [[ $NO_RESTART -eq 1 ]]; then
+    gen_systemd
+    run systemctl enable sing-box
+    warn "--no-restart given: staged binary and config verified; restart manually: systemctl restart sing-box"
   else
     gen_systemd
     run systemctl enable sing-box
@@ -1001,6 +1071,9 @@ do_upgrade() {
   do_check_quiet
   if [[ $NO_SERVICE -eq 1 ]]; then
     warn "--no-service given: the systemd unit was not refreshed or restarted"
+  elif [[ $NO_RESTART -eq 1 ]]; then
+    gen_systemd
+    warn "--no-restart given: staged binary verified; restart manually: systemctl restart sing-box"
   else
     gen_systemd
     run systemctl restart sing-box

@@ -31,6 +31,17 @@ def main():
     # 3) 探测说明不再暗示缓存预热
     if '不等于缓存预热' not in src:
         fails.append('doc: prefetch 说明未校正（需含“不等于缓存预热”）')
+    # 3b) v0.3.0 硬护栏检查（doctor / port_listening / default_http_client / --no-restart / pre-check）
+    for needle, label in (
+        ('port_listening()', 'v0.3.0: 缺少 ss/netstat 兼容 port_listening 辅助函数'),
+        ('do_doctor()', 'v0.3.0: 缺少只读 doctor 诊断子命令'),
+        ('default_http_client', 'v0.3.0: conf-fix-remote 未识别 route.default_http_client'),
+        ('--no-restart)', 'v0.3.0: install/activate 缺少 --no-restart 选项'),
+        ('check -D "$WORK_DIR" -C "$CONF_DIR"', 'v0.3.0: 缺少新内核预激活配置检查'),
+        ('[ "$_n" -gt 2000 ]', 'v0.3.0: do_log 缺少行数上限夹紧'),
+    ):
+        if needle not in src:
+            fails.append(label)
     # 4) 守卫语义的桩执行
     guard = r'''
         _svc="$1"; _core="$2"; _pf="$3"

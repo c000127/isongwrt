@@ -199,7 +199,7 @@ if the core disappears or if the number of `crash loop` log lines grows.
 | 6 | `--role` in `server/singbox-deploy.sh` is **decorative** | it is recorded in the deploy record but no code path branches on it; only the `landing` role is actually implemented | documented; implement role-specific templates before claiming proxy-role support |
 | 7 | smartdns integration is best-effort | `apt-get install smartdns` failure is a warning, but `systemctl restart smartdns` runs unguarded under `set -e`; the health probe is a `dig` against `127.0.0.1:6053` and only warns | open — treat a failed smartdns step as "DNS may be wrong", verify with `dig` before trusting the deployment |
 | 8 | Install/upgrade health checks can leave a half-applied state | a failed check aborts after config generation; automatic rollback on install failure is not implemented yet | open — keep a backup and a rollback slot, verify with `ctl check` |
-| 9 | Shell scripts are syntax-checked only, not linted | `sh -n` catches syntax errors, not logic/portability bugs | consider adding a lint gate to CI |
+| 9 | Shell scripts are syntax-checked only, not linted | `sh -n` catches syntax errors, not logic/portability bugs | unit tests (`scripts/test-ctl-prefetch.py`) now run in `build.yml` `syntax` job alongside `sh -n`/`bash -n`/`dash -n` |
 
 > Principle: **gaps are never hidden**; every "don't" keeps a written reason.
 
