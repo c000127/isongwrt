@@ -83,10 +83,10 @@ def main():
                 valid_tag() { case "$1" in v[0-9]*) return 0;; *) return 1;; esac; }
             ''') + '\n' + m_loop.group(1) + '\n[ -z "$_pin" ] || valid_tag "$_pin" || die "Invalid version tag: $_pin"\nprintf "%s|%s|%s\\n" "$_ch" "$_pin" "$_iargs"\n'
             for args, want_rc, want_out in (
-                (['alpha', ''], 0, 'alpha||'),
-                (['alpha', '', '--no-restart'], 0, 'alpha|| --no-restart'),
-                (['alpha', '1.15.0-alpha.14', '--no-restart'], 0, 'alpha|v1.15.0-alpha.14| --no-restart'),
-                (['alpha', '--bogus'], 1, 'install: unknown argument --bogus'),
+                (['install', 'alpha', ''], 0, 'alpha||'),
+                (['install', 'alpha', '', '--no-restart'], 0, 'alpha|| --no-restart'),
+                (['install', 'alpha', '1.15.0-alpha.14', '--no-restart'], 0, 'alpha|v1.15.0-alpha.14| --no-restart'),
+                (['install', 'alpha', '--bogus'], 1, 'install: unknown argument --bogus'),
             ):
                 r = subprocess.run(['sh', '-s'] + args, input=install_probe, text=True, capture_output=True)
                 combined = (r.stdout + r.stderr).strip()
