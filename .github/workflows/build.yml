@@ -10,6 +10,7 @@ on:
     # runs (tag push / workflow_dispatch) or after a decision to widen this list.
     paths:
       - 'luci-app-isongwrt/**'
+      - 'scripts/test-ctl-prefetch.py'
       - '.github/workflows/build.yml'
     tags:
       - 'v*'
