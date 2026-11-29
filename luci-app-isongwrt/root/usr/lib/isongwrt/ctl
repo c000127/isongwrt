@@ -559,7 +559,7 @@ do_install_bg() { # <channel> [tag]
 		die "已有安装任务正在进行（可查看进度）"
 	fi
 	# busybox 无 nohup：子 shell 后台 + 重定向即可（无控制终端，父进程退出不影响）
-	( trap 'rm -f "$INSTALL_LOCK"' EXIT INT TERM; /usr/lib/isongwrt/ctl install "$_ch" "$_pin" ) >> "$INSTALL_LOG" 2>&1 &
+	( trap 'rm -f "$INSTALL_LOCK"' EXIT INT TERM; if [ -n "$_pin" ]; then /usr/lib/isongwrt/ctl install "$_ch" "$_pin"; else /usr/lib/isongwrt/ctl install "$_ch"; fi ) >> "$INSTALL_LOG" 2>&1 &
 	_worker=$!
 	# Only publish the worker pid while our claim still exists: a worker that already finished
 	# removed the lock, and recreating it here would leave a stale one behind.
@@ -1424,6 +1424,7 @@ case "${1:-status}" in
 	                     --no-restart|--force) _iargs="$_iargs $1" ;;
 	                     [0-9]*) _pin="v$1" ;;
 	                     v*)     _pin="$1" ;;
+	                     '')     ;;
 	                     *)      die "install: unknown argument $1" ;;
 	                 esac
 	                 shift
@@ -1469,6 +1470,7 @@ case "${1:-status}" in
 	                         # 带值选项必须 shift 两次（早期写法只 shift 一次 → 值会被当成未知参数：
 	                         # "service: unknown option 5" —— 实测踩过，与 --budget 那次同类）
 	                         _vsec="${2:-$VERIFY_SECONDS}"; shift ;;
+	                     '') ;;
 	                     *) die "service: unknown option $1" ;;
 	                 esac
 	                 shift

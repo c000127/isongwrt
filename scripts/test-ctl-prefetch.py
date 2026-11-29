@@ -60,9 +60,41 @@ def main():
         r = subprocess.run(['sh', '-s'] + args, input=guard, text=True, capture_output=True)
         if r.returncode != want_rc or want_out not in r.stdout:
             fails.append(f'guard 桩 {args}: rc={r.returncode} out={r.stdout.strip()} 期望 rc={want_rc}/{want_out}')
+    # 5) install 派发器必须兼容空 pin_version（LuCI install-bg 默认空参）与参数透传
+    if "''" not in src.split('install)', 1)[1].split('install-bg)', 1)[0]:
+        fails.append("install: 派发器未忽略空参数 ''（会导致 LuCI 空指定版本升级报错）")
+    m_inst = re.search(
+        r'install\)\s*shift;\s*_ch="\$\{1:-stable\}".*?(?=\n\s*install-bg\))',
+        src,
+        flags=re.S,
+    )
+    if not m_inst:
+        fails.append('install: 未找到 install) 派发器片段')
+    else:
+        inst_body = m_inst.group(0).replace('install)', '').rstrip()
+        inst_body = re.sub(r'do_install\s+.*$', 'printf "%s|%s|%s\\n" "$_ch" "$_pin" "$_iargs";; ', inst_body, flags=re.M)
+        # Re-build clean parser probe from exact install) loop
+        m_loop = re.search(r'(shift;\s*_ch="\$\{1:-stable\}".*?\bdone)', m_inst.group(0), flags=re.S)
+        if not m_loop:
+            fails.append('install: 未找到参数解析循环')
+        else:
+            install_probe = textwrap.dedent('''\
+                die() { echo "DIE:$*" >&2; exit 1; }
+                valid_tag() { case "$1" in v[0-9]*) return 0;; *) return 1;; esac; }
+            ''') + '\n' + m_loop.group(1) + '\n[ -z "$_pin" ] || valid_tag "$_pin" || die "Invalid version tag: $_pin"\nprintf "%s|%s|%s\\n" "$_ch" "$_pin" "$_iargs"\n'
+            for args, want_rc, want_out in (
+                (['alpha', ''], 0, 'alpha||'),
+                (['alpha', '', '--no-restart'], 0, 'alpha|| --no-restart'),
+                (['alpha', '1.15.0-alpha.14', '--no-restart'], 0, 'alpha|v1.15.0-alpha.14| --no-restart'),
+                (['alpha', '--bogus'], 1, 'install: unknown argument --bogus'),
+            ):
+                r = subprocess.run(['sh', '-s'] + args, input=install_probe, text=True, capture_output=True)
+                combined = (r.stdout + r.stderr).strip()
+                if r.returncode != want_rc or want_out not in combined:
+                    fails.append(f'install 参数桩 {args}: rc={r.returncode} out={combined!r} 期望 rc={want_rc}/{want_out!r}')
     if fails:
         print('FAIL'); [print(' -', f) for f in fails]; return 1
-    print('PASS: 4/4（守卫语义 3 例 + 统计/文档断言）')
+    print('PASS: 5/5（守卫语义 3 例 + 统计/文档断言 + install 空参回归）')
     return 0
 
 if __name__ == '__main__':
