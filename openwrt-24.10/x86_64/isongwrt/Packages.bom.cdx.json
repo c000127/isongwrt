@@ -1,0 +1,1 @@
+{"specVersion":"1.4","metadata":{"timestamp":"2026-11-29T11:12:07Z"},"serialNumber":"urn:uuid:6a3f9f65-d6b9-4fe3-ab65-8285a37fc85d","bomFormat":"CycloneDX","components":[{"version":"0.3.0","licenses":[{"license":{"name":"MIT"}}],"type":"application","name":"luci-app-isongwrt"}],"version":1}
