@@ -1037,6 +1037,22 @@ do_doctor() {
 	_doc_mtu=$(cat /proc/sys/net/ipv4/tcp_mtu_probing 2>/dev/null || echo "")
 	_doc_qdisc=$(cat /proc/sys/net/core/default_qdisc 2>/dev/null || echo "")
 	_doc_cc=$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null || echo "")
+	_doc_ssi=$(cat /proc/sys/net/ipv4/tcp_slow_start_after_idle 2>/dev/null || echo "")
+	_doc_thin=$(cat /proc/sys/net/ipv4/tcp_thin_linear_timeouts 2>/dev/null || echo "")
+	_doc_tfo=$(cat /proc/sys/net/ipv4/tcp_fastopen 2>/dev/null || echo "")
+	_doc_nms=$(cat /proc/sys/net/ipv4/tcp_no_metrics_save 2>/dev/null || echo "")
+	_doc_ecn=$(cat /proc/sys/net/ipv4/tcp_ecn 2>/dev/null || echo "")
+	_doc_lowat=$(cat /proc/sys/net/ipv4/tcp_notsent_lowat 2>/dev/null || echo "")
+	_doc_udpr=$(cat /proc/sys/net/ipv4/udp_rmem_min 2>/dev/null || echo "")
+	_doc_rdef=$(cat /proc/sys/net/core/rmem_default 2>/dev/null || echo "")
+	_doc_backlog=$(cat /proc/sys/net/core/netdev_max_backlog 2>/dev/null || echo "")
+	_doc_eth_qdisc=""
+	if command -v ip >/dev/null 2>&1 && command -v tc >/dev/null 2>&1; then
+		_doc_defif=$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')
+		if [ -n "${_doc_defif:-}" ]; then
+			_doc_eth_qdisc=$(tc qdisc show dev "$_doc_defif" 2>/dev/null | head -n 1 | awk '{print $2}')
+		fi
+	fi
 	_doc_tun=false; [ -c /dev/net/tun ] && _doc_tun=true
 	_doc_nfq=false
 	if [ -f /proc/net/netfilter/nfnetlink_queue ] || lsmod 2>/dev/null | grep -q 'nft_queue'; then
@@ -1046,9 +1062,13 @@ do_doctor() {
 	case "${_doc_mem:-}" in ''|*[!0-9]*) _doc_mem=0 ;; esac
 	_doc_disk=$(df -k "$STATE_DIR" 2>/dev/null | awk 'NR==2 {print $4}')
 	case "${_doc_disk:-}" in ''|*[!0-9]*) _doc_disk=0 ;; esac
-	printf '{"ok":true,"nft_singbox_table":%s,"fw4_flow_offloading":"%s","send_redirects":"%s","accept_redirects":"%s","tcp_mtu_probing":"%s","default_qdisc":"%s","tcp_cc":"%s","tun_dev":%s,"nfqueue_ready":%s,"mem_avail_kb":%s,"disk_free_kb":%s}\n' \
+	printf '{"ok":true,"nft_singbox_table":%s,"fw4_flow_offloading":"%s","send_redirects":"%s","accept_redirects":"%s","tcp_mtu_probing":"%s","default_qdisc":"%s","tcp_cc":"%s","tcp_slow_start_after_idle":"%s","tcp_thin_linear_timeouts":"%s","tcp_fastopen":"%s","tcp_no_metrics_save":"%s","tcp_ecn":"%s","tcp_notsent_lowat":"%s","udp_rmem_min":"%s","rmem_default":"%s","netdev_max_backlog":"%s","eth_qdisc":"%s","tun_dev":%s,"nfqueue_ready":%s,"mem_avail_kb":%s,"disk_free_kb":%s}\n' \
 		"$_doc_nft" "$(json_esc "$_doc_fo")" "$(json_esc "$_doc_sr")" "$(json_esc "$_doc_ar")" \
 		"$(json_esc "$_doc_mtu")" "$(json_esc "$_doc_qdisc")" "$(json_esc "$_doc_cc")" \
+		"$(json_esc "$_doc_ssi")" "$(json_esc "$_doc_thin")" "$(json_esc "$_doc_tfo")" \
+		"$(json_esc "$_doc_nms")" "$(json_esc "$_doc_ecn")" "$(json_esc "$_doc_lowat")" \
+		"$(json_esc "$_doc_udpr")" "$(json_esc "$_doc_rdef")" "$(json_esc "$_doc_backlog")" \
+		"$(json_esc "$_doc_eth_qdisc")" \
 		"$_doc_tun" "$_doc_nfq" "$_doc_mem" "$_doc_disk"
 }
 

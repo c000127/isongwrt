@@ -16,7 +16,7 @@ dashboard belong to the client side (the isongwrt LuCI app).
 | Protocol | `shadowsocks-2022`, `2022-blake3-aes-256-gcm` | 32-byte base64 key, generated once and reused; no TLS |
 | Multiplex | disabled by default (`--with-multiplex` opt-in) | avoids high-RTT TCP/UDP throughput degradation measured in benchmarks |
 | Routing | `final: direct`, rejects BitTorrent, ad domains (`--ads-mode relaxed\|strict`), resolves domains before private/`geoip-cn` reject | keeps the server from being used as a relay into CN or into the host network |
-| DNS | `8.8.8.8` + `1.1.1.1`, or smartdns on `127.0.0.1:6053` | `--with-smartdns` |
+| DNS | encrypted DoH (`1.1.1.1` + `8.8.8.8`, optimistic 1d cache), or smartdns (DoH+DoT) on `127.0.0.1:6053` | avoids transparent UDP/53 ISP hijacking; `--with-smartdns` |
 | Time | built-in NTP client, `pool.ntp.org`, 30m interval | on by default; `--no-ntp` disables it **and deletes `05_ntp.json`** |
 | Logs | `level: info` into journald | no log files to rotate |
 | Idempotent | existing ss2022 key is reused, never rotated | re-running is safe |
@@ -67,7 +67,9 @@ bash singbox-deploy.sh install --dry-run   # print the plan, change nothing
 | `--binary PATH` | — | use your own binary instead of downloading |
 | `--with-smartdns` | off | deploy smartdns (see §Config files) |
 | `--smartdns-port N` | `6053` | smartdns port |
-| `--smartdns-upstreams "LIST"` | `1.1.1.1 8.8.8.8 9.9.9.9` | smartdns upstream servers |
+| `--smartdns-upstreams "LIST"` | Cloudflare + Google DoH/DoT | smartdns upstream servers (`https://`, `tls://`, or plain IP) |
+| `--no-tfo` | TFO on | disable `tcp_fast_open` on inbound and direct outbound (`udp_fragment` stays on) |
+| `--ip-strategy MODE` | `prefer_ipv4` | DNS/resolve strategy: `prefer_ipv4\|prefer_ipv6\|ipv4_only\|ipv6_only` |
 | `--with-ntp` | **on** | built-in NTP client |
 | `--no-ntp` | — | disable the NTP client and remove `05_ntp.json` |
 | `--ntp-server` / `--ntp-port` / `--ntp-interval` | `pool.ntp.org` / `123` / `30m` | NTP settings |
@@ -137,11 +139,12 @@ when the log shows `inbound/shadowsocks[ss-in]: inbound multiplex connection to 
 | File | Content |
 |---|---|
 | `00_log.json` | `log.level = info` |
-| `01_inbounds.json` | ss2022 inbound: `listen: "::"`, port, key, `multiplex` |
-| `02_outbounds.json` | `direct` |
+| `01_inbounds.json` | ss2022 inbound: `listen: "::"`, port, key, `tcp_fast_open`, `udp_fragment`, optional `multiplex` |
+| `02_outbounds.json` | `direct` with `tcp_fast_open`, `udp_fragment`, `connect_timeout: 5s` |
 | `03_route.json` | `sniff`, rejects (BT / ads / private / geoip-cn), `final: direct`, `http_clients` |
-| `04_dns.json` | `8.8.8.8` + `1.1.1.1`, or smartdns on `127.0.0.1:6053` |
+| `04_dns.json` | encrypted DoH (`1.1.1.1` + `8.8.8.8`) or loopback smartdns, `cache_capacity: 8192`, `optimistic: 1d` |
 | `05_ntp.json` | built-in NTP client (removed when `--no-ntp` is used) |
+| `06_experimental.json` | persistent `cache_file` (`store_dns: true`, `buffer_size: 1MB`, `flush_interval: 30s`) |
 
 Permissions: `/etc/sing-box` and `/etc/sing-box/conf` are `750 root:sing-box` and the
 shards are `640 root:sing-box`; the key and the records are `600 root:root`. The

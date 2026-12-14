@@ -39,6 +39,11 @@ def main():
         ('--no-restart)', 'v0.3.0: install/activate 缺少 --no-restart 选项'),
         ('check -D "$WORK_DIR" -C "$CONF_DIR"', 'v0.3.0: 缺少新内核预激活配置检查'),
         ('[ "$_n" -gt 2000 ]', 'v0.3.0: do_log 缺少行数上限夹紧'),
+        ('"tcp_slow_start_after_idle"', 'v0.3.0-r3: do_doctor 缺少 tcp_slow_start_after_idle'),
+        ('"tcp_thin_linear_timeouts"', 'v0.3.0-r3: do_doctor 缺少 tcp_thin_linear_timeouts'),
+        ('"tcp_no_metrics_save"', 'v0.3.0-r3: do_doctor 缺少 tcp_no_metrics_save'),
+        ('"udp_rmem_min"', 'v0.3.0-r3: do_doctor 缺少 udp_rmem_min'),
+        ('"eth_qdisc"', 'v0.3.0-r3: do_doctor 缺少 eth_qdisc'),
     ):
         if needle not in src:
             fails.append(label)

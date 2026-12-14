@@ -17,7 +17,7 @@
 #             as-is at /usr/local/bin/sing-box -- never renamed, repacked, rebuilt
 #     * Version: newest official tag by default (alpha/rc/stable), --version pins it
 #     * Protocol: shadowsocks-2022 / 2022-blake3-aes-256-gcm, 32-byte base64 key,
-#             multiplex (h2mux) + padding to match the clients; no TLS anywhere
+#             TFO + UDP fragmentation enabled, multiplex off by default (--with-multiplex opt-in)
 #     * Integrity: every downloaded asset is checked against the official release
 #             checksums, the GitHub release asset digest or a pinned sha256 table;
 #             a mismatch aborts before the binary is installed or executed
@@ -38,10 +38,14 @@ ROLE="landing"
 LISTEN_PORT="${ISONGWRT_SS2022_PORT:-15835}"
 METHOD="2022-blake3-aes-256-gcm"
 WITH_MULTIPLEX=0          # disabled by default (benchmarked: no-mux avoids high-RTT TCP/UDP degradation)
+WITH_TFO=1                # TCP Fast Open + UDP fragmentation enabled by default (--no-tfo disables TFO)
+IP_STRATEGY="${ISONGWRT_IP_STRATEGY:-prefer_ipv4}"  # prefer_ipv4 | prefer_ipv6 | ipv4_only | ipv6_only
 ADS_MODE="${ISONGWRT_ADS_MODE:-relaxed}"   # relaxed | strict
 WITH_SMARTDNS=0
 SMARTDNS_PORT="${ISONGWRT_SMARTDNS_PORT:-6053}"
-SMARTDNS_UPSTREAMS="${ISONGWRT_SMARTDNS_UPSTREAMS:-1.1.1.1 8.8.8.8 9.9.9.9}"
+SMARTDNS_UPSTREAMS="${ISONGWRT_SMARTDNS_UPSTREAMS:-}"
+SMARTDNS_UPSTREAMS_CUSTOM=0
+[[ -n "$SMARTDNS_UPSTREAMS" ]] && SMARTDNS_UPSTREAMS_CUSTOM=1
 BIN_PATH=""
 PIN_VERSION=""
 OPEN_FIREWALL=0
@@ -128,6 +132,8 @@ Options:
   --ntp-write-system           also set the system clock (adds CAP_SYS_TIME)
   --open-firewall              allow the port in ufw when ufw is active
   --with-multiplex             enable inbound multiplex + padding (off by default)
+  --no-tfo                     disable TCP Fast Open on inbound/direct outbound
+  --ip-strategy MODE           prefer_ipv4|prefer_ipv6|ipv4_only|ipv6_only (default: prefer_ipv4)
   --ads-mode relaxed|strict    server ad-reject sets (default: relaxed)
   --no-service                 write config only; do not touch systemd
   --no-restart                 write binary/config and verify; skip service restart
@@ -146,7 +152,7 @@ parse_args() {
       --listen-port) LISTEN_PORT="$2"; shift 2 ;;
       --with-smartdns) WITH_SMARTDNS=1; shift ;;
       --smartdns-port) SMARTDNS_PORT="$2"; shift 2 ;;
-      --smartdns-upstreams) SMARTDNS_UPSTREAMS="$2"; shift 2 ;;
+      --smartdns-upstreams) SMARTDNS_UPSTREAMS="$2"; SMARTDNS_UPSTREAMS_CUSTOM=1; shift 2 ;;
       --binary) BIN_PATH="$(readlink -f "$2")"; shift 2 ;;
       --version) PIN_VERSION="$2"; shift 2 ;;
       --source) SOURCE="$2"; shift 2 ;;
@@ -156,6 +162,9 @@ parse_args() {
       --open-firewall) OPEN_FIREWALL=1; shift ;;
       --with-multiplex) WITH_MULTIPLEX=1; shift ;;
       --no-multiplex) WITH_MULTIPLEX=0; shift ;;
+      --no-tfo) WITH_TFO=0; shift ;;
+      --with-tfo) WITH_TFO=1; shift ;;
+      --ip-strategy) IP_STRATEGY="$2"; shift 2 ;;
       --ads-mode) ADS_MODE="$2"; shift 2 ;;
       --dry-run) DRY_RUN=1; shift ;;
       --no-service) NO_SERVICE=1; shift ;;
@@ -172,6 +181,20 @@ parse_args() {
   done
   case "$SOURCE" in auto|direct|mirror) ;; *) die "--source accepts only auto|direct|mirror" ;; esac
   case "$ADS_MODE" in relaxed|strict) ;; *) die "--ads-mode accepts only relaxed|strict" ;; esac
+  case "$IP_STRATEGY" in prefer_ipv4|prefer_ipv6|ipv4_only|ipv6_only) ;; *) die "--ip-strategy accepts prefer_ipv4|prefer_ipv6|ipv4_only|ipv6_only" ;; esac
+  if [[ $SMARTDNS_UPSTREAMS_CUSTOM -eq 0 ]]; then
+    case "$IP_STRATEGY" in
+      ipv6_only)
+        SMARTDNS_UPSTREAMS="https://[2606:4700:4700::1111]/dns-query https://[2606:4700:4700::1001]/dns-query https://[2001:4860:4860::8888]/dns-query https://[2001:4860:4860::8844]/dns-query tls://[2606:4700:4700::1111] tls://[2001:4860:4860::8888]"
+        ;;
+      prefer_ipv6)
+        SMARTDNS_UPSTREAMS="https://1.1.1.1/dns-query https://8.8.8.8/dns-query https://[2606:4700:4700::1111]/dns-query https://[2001:4860:4860::8888]/dns-query tls://1.1.1.1 tls://[2606:4700:4700::1111]"
+        ;;
+      *)
+        SMARTDNS_UPSTREAMS="https://1.1.1.1/dns-query https://1.0.0.1/dns-query https://8.8.8.8/dns-query https://8.8.4.4/dns-query tls://1.1.1.1 tls://8.8.8.8"
+        ;;
+    esac
+  fi
   if [[ -n "$PIN_CHECKSUM" ]]; then
     PIN_CHECKSUM="${PIN_CHECKSUM,,}"
     [[ "$PIN_CHECKSUM" =~ ^[0-9a-f]{64}$ ]] || die "--checksum needs a 64-character hex sha256"
@@ -276,6 +299,13 @@ sums_entry() { # <sums file> <basename> -> digest (paths or bare names both work
 # here as they are validated (digests come from the release metadata / the API).
 pinned_sha256() { # <asset> -> digest
   case "$1" in
+    sing-box-1.15.0-beta.1-linux-amd64-glibc.tar.gz)  echo ef43c4e3133a2b4b56e93a4ed49820eea492400bb092d628d574bf62eddb47c2 ;;
+    sing-box-1.15.0-beta.1-linux-amd64-musl.tar.gz)   echo 9a95e20b99470b589bf86e51049614299679e4f4915db30a301ad21c9a6a4584 ;;
+    sing-box-1.15.0-beta.1-linux-amd64.tar.gz)        echo de79d0b54d1e633072b97500d914ee22917cbe5cd328b01a1d2a74dc6cc1d686 ;;
+    sing-box-1.15.0-beta.1-linux-arm64-glibc.tar.gz)  echo a2583b354b1bedd27cdb332a6053542ff9c45bc4bb90fa8d10a2ad9402e1d378 ;;
+    sing-box-1.15.0-beta.1-linux-arm64-musl.tar.gz)   echo 13ebe4e99fabea1365931a3a73651ff705617ab8827581da46dd33bf1138884f ;;
+    sing-box-1.15.0-beta.1-linux-arm64.tar.gz)        echo 272396291a0341e97e93fb76e54ed184f4160b3f428f84828410c3fbfd918257 ;;
+    sing-box-1.15.0-alpha.16-linux-amd64-glibc.tar.gz) echo 82c70357324c7c99916e6a8e3b701325b98677d481333ae26b49db72b3d44297 ;;
     sing-box-1.15.0-alpha.14-linux-amd64-glibc.tar.gz) echo 0944f6f2f1ce57e963131825313608d6f4f6333d5e1295c76e7fa1a9e1f3d10b ;;
     sing-box-1.15.0-alpha.14-linux-amd64-musl.tar.gz)  echo bc72864bf4563a937f99877a459f892fc40ee44b766864a62e8f44f66eaa4246 ;;
     sing-box-1.15.0-alpha.14-linux-amd64.tar.gz)       echo db1e1982244a71af478d59c3194de4447c630c54f6a1308df3f5ba7b5b04b6c8 ;;
@@ -511,7 +541,8 @@ gen_configs() {
 }
 EOF
 
-  local mux_line=""
+  local mux_line="" tfo_bool="true"
+  [[ $WITH_TFO -eq 0 ]] && tfo_bool="false"
   if [[ $WITH_MULTIPLEX -eq 1 ]]; then
     mux_line=',
       "multiplex": { "enabled": true, "padding": true }'
@@ -526,21 +557,29 @@ EOF
       "listen": "::",
       "listen_port": ${LISTEN_PORT},
       "method": "${METHOD}",
-      "password": "${password}"${mux_line}
+      "password": "${password}",
+      "tcp_fast_open": ${tfo_bool},
+      "udp_fragment": true${mux_line}
     }
   ]
 }
 EOF
 
-  _write "${cdir}/02_outbounds.json" <<'EOF'
+  _write "${cdir}/02_outbounds.json" <<EOF
 {
   "outbounds": [
-    { "type": "direct", "tag": "direct" }
+    {
+      "type": "direct",
+      "tag": "direct",
+      "tcp_fast_open": ${tfo_bool},
+      "udp_fragment": true,
+      "connect_timeout": "5s"
+    }
   ]
 }
 EOF
 
-  local dns_tag="google"; [[ $WITH_SMARTDNS -eq 1 ]] && dns_tag="smartdns"
+  local dns_tag="cloudflare-doh"; [[ $WITH_SMARTDNS -eq 1 ]] && dns_tag="smartdns"
   if [[ "$ADS_MODE" == "relaxed" ]]; then
     _write "${cdir}/03_route.json" <<EOF
 {
@@ -548,12 +587,12 @@ EOF
   "route": {
     "final": "direct",
     "default_http_client": "default",
-    "default_domain_resolver": { "server": "${dns_tag}", "strategy": "prefer_ipv4" },
+    "default_domain_resolver": { "server": "${dns_tag}", "strategy": "${IP_STRATEGY}" },
     "rules": [
       { "action": "sniff" },
       { "protocol": "bittorrent", "action": "reject" },
       { "rule_set": ["ads-global", "ads-cn-media"], "action": "reject" },
-      { "action": "resolve", "strategy": "prefer_ipv4" },
+      { "action": "resolve", "strategy": "${IP_STRATEGY}" },
       { "ip_is_private": true, "action": "reject" },
       { "rule_set": "geoip-cn", "action": "reject" }
     ],
@@ -584,12 +623,12 @@ EOF
   "route": {
     "final": "direct",
     "default_http_client": "default",
-    "default_domain_resolver": { "server": "${dns_tag}", "strategy": "prefer_ipv4" },
+    "default_domain_resolver": { "server": "${dns_tag}", "strategy": "${IP_STRATEGY}" },
     "rules": [
       { "action": "sniff" },
       { "protocol": "bittorrent", "action": "reject" },
       { "rule_set": "geosite-category-ads-all", "action": "reject" },
-      { "action": "resolve", "strategy": "prefer_ipv4" },
+      { "action": "resolve", "strategy": "${IP_STRATEGY}" },
       { "ip_is_private": true, "action": "reject" },
       { "rule_set": "geoip-cn", "action": "reject" }
     ],
@@ -617,23 +656,48 @@ EOF
     "servers": [
       { "type": "udp", "tag": "smartdns", "server": "127.0.0.1", "server_port": ${SMARTDNS_PORT} }
     ],
-    "strategy": "prefer_ipv4"
+    "strategy": "${IP_STRATEGY}",
+    "cache_capacity": 8192,
+    "optimistic": { "enabled": true, "timeout": "1d" },
+    "timeout": "3s"
   }
 }
 EOF
   else
-    _write "${cdir}/04_dns.json" <<'EOF'
+    local cf_doh_ip="1.1.1.1" gg_doh_ip="8.8.8.8"
+    if [[ "$IP_STRATEGY" == "ipv6_only" ]]; then
+      cf_doh_ip="2606:4700:4700::1111"
+      gg_doh_ip="2001:4860:4860::8888"
+    fi
+    _write "${cdir}/04_dns.json" <<EOF
 {
   "dns": {
     "servers": [
-      { "type": "udp", "tag": "google",     "server": "8.8.8.8" },
-      { "type": "udp", "tag": "cloudflare", "server": "1.1.1.1" }
+      { "type": "https", "tag": "cloudflare-doh", "server": "${cf_doh_ip}", "server_port": 443, "path": "/dns-query" },
+      { "type": "https", "tag": "google-doh",     "server": "${gg_doh_ip}", "server_port": 443, "path": "/dns-query" }
     ],
-    "strategy": "prefer_ipv4"
+    "strategy": "${IP_STRATEGY}",
+    "cache_capacity": 8192,
+    "optimistic": { "enabled": true, "timeout": "1d" },
+    "timeout": "3s"
   }
 }
 EOF
   fi
+
+  _write "${cdir}/06_experimental.json" <<EOF
+{
+  "experimental": {
+    "cache_file": {
+      "enabled": true,
+      "path": "${WORK_DIR}/cache.db",
+      "store_dns": true,
+      "flush_interval": "30s",
+      "buffer_size": "1MB"
+    }
+  }
+}
+EOF
 
   if [[ $WITH_NTP -eq 1 ]]; then
     # Built-in NTP client (on by default): clock drift on a VPS breaks the ss2022
@@ -754,6 +818,9 @@ deploy_smartdns() {
     return 0
   fi
 
+  local dualstack_sel="yes"
+  case "$IP_STRATEGY" in prefer_ipv6|ipv6_only) dualstack_sel="no" ;; esac
+
   install -d -m 0755 "$(dirname "$SMARTDNS_CONF")"
   cat > "$SMARTDNS_CONF" <<EOF
 # isongwrt managed -- generated by the isongwrt server deployment script
@@ -765,13 +832,29 @@ server-name isongwrt-dns
 # dnsmasq on 53 untouched and never exposes an open resolver to the internet
 bind 127.0.0.1:${SMARTDNS_PORT}
 bind-tcp 127.0.0.1:${SMARTDNS_PORT}
-speed-check-mode ping,tcp:80,tcp:443
-cache-size 4096
+speed-check-mode tcp:443,ping
+response-mode fastest-ip
+dualstack-ip-selection ${dualstack_sel}
+cache-size 32768
+cache-persist yes
+cache-file /var/cache/smartdns/smartdns.cache
 prefetch-domain yes
 serve-expired yes
-$(for up in $SMARTDNS_UPSTREAMS; do printf 'server %s\n' "$up"; done)
+$(for up in $SMARTDNS_UPSTREAMS; do
+    case "$up" in
+      https://*) printf 'server-https %s\n' "$up" ;;
+      tls://*)   printf 'server-tls %s\n' "${up#tls://}" ;;
+      *)         printf 'server %s\n' "$up" ;;
+    esac
+  done)
 EOF
   chmod 0644 "$SMARTDNS_CONF"
+  if [[ $NO_SERVICE -eq 1 ]]; then
+    log "wrote ${SMARTDNS_CONF} (--no-service: skipping ${SMARTDNS_ENVFILE} and smartdns restart)"
+    return 0
+  fi
+  # Clear stale cache so previously poisoned UDP/53 entries cannot survive via serve-expired
+  rm -f /var/cache/smartdns/smartdns.cache 2>/dev/null || true
 
   [[ -f "$SMARTDNS_ENVFILE" ]] || printf '# isongwrt managed\nSMART_DNS_OPTS=\n' > "$SMARTDNS_ENVFILE"
   [[ -f "${SMARTDNS_ENVFILE}.isongwrt-orig" ]] || cp "$SMARTDNS_ENVFILE" "${SMARTDNS_ENVFILE}.isongwrt-orig" 2>/dev/null || true
@@ -791,6 +874,10 @@ EOF
 
   systemctl daemon-reload
   systemctl enable smartdns >/dev/null 2>&1 || true
+  if [[ $NO_RESTART -eq 1 ]]; then
+    log "updated ${SMARTDNS_CONF} (--no-restart: skipping smartdns restart)"
+    return 0
+  fi
   # A failure here must not abort the whole install (set -e): sing-box is next and the
   # operator gets an explicit hint instead of a half-finished deployment.
   systemctl restart smartdns \
